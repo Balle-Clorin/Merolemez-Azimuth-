@@ -37,6 +37,13 @@ import numpy as np
 
 COLORS = {"a_r": "#4FC3F7", "a_l": "#FF8A65"}
 NOMINAL_EPS = 45.0
+LEAFLET_QUOTE = (
+    "In general, with the particular pickup properly aligned, the traces indicating minimum "
+    "crosstalk are located symmetrically, i.e., at the same distance from the first and last "
+    "traces, respectively (Fig. 2). If both minima are shifted left relative to their "
+    "symmetrical position, the pickup is to be tilted right when viewed from the front "
+    "(and vice versa)."
+)
 PART1_BANDS = (1, 11)
 PART2_BANDS = (12, 22)
 
@@ -142,14 +149,7 @@ def analyze_components(results, refine=True):
         elif p["db"].min() > -20:
             warnings.append(f"The {name} sweep shows no clear null (best {p['db'].min():.1f} dB).")
 
-    tilt = derived["tilt"]
-    if abs(tilt) < 0.1:
-        hint = "No tilt (azimuth) correction indicated."
-    else:
-        side = "right" if tilt > 0 else "left"
-        hint = (f"Record leaflet rule: when both minima sit to the {'left' if tilt > 0 else 'right'} "
-                f"of their symmetrical position in the level chart, tilt the pickup {side} "
-                f"(viewed from the front) -- here by about {abs(tilt):.2f} deg.")
+    hint = measured_statement(derived)
 
     refined = derive_angles(p1["ref"]["eps_refined"], p2["ref"]["eps_refined"])
     return dict(part1=p1, part2=p2, derived=derived, discrete=discrete, refined=refined,
@@ -179,7 +179,7 @@ def summary_table(comp):
         ("ε_Ar (right transducer)", "eps_Ar", False),
         ("ε_Al (left transducer)", "eps_Al", False),
         ("Axis-cross angle α_A", "alpha_A", False),
-        ("Record angle α_P", "alpha_P", False),
+        ("Matching record angle α_P (mirror of α_A, not measured)", "alpha_P", False),
         ("Tilt δ_A", "tilt", True),
     ]
     out = []
@@ -187,6 +187,32 @@ def summary_table(comp):
         whole = fmt(s[k], whole=True, sign=sign) if k != "tilt" else f"{s[k]:+.1f}°"
         out.append((label, fmt(r[k], sign=sign), whole))
     return out
+
+
+def measured_statement(d):
+    """Apply the leaflet's rule to the measured minima (shifts in bands, + = left)."""
+    s1, s2 = d["delta1"], d["delta2"]          # Part 1 / Part 2 shift from band 6 / band 17
+    tilt = (s1 + s2) / 2.0                     # common shift  -> tilt
+    axis = (s1 - s2) / 2.0                     # mirror shift -> axis-cross deviation
+
+    def where(s):
+        if abs(s) < 0.05:
+            return "at"
+        n = abs(s)
+        return f"{n:.2f} band{'s' if abs(n - 1) > 0.005 else ''} {'left' if s > 0 else 'right'} of"
+
+    txt = (f"Measured: the Part 1 minimum lies {where(s1)} its symmetrical position (band 6), "
+           f"the Part 2 minimum {where(s2)} its symmetrical position (band 17). ")
+    if abs(tilt) < 0.1:
+        txt += "The two shifts are mirror-symmetrical, so there is no common shift and no tilt correction."
+    else:
+        txt += (f"Both minima are shifted {'left' if tilt > 0 else 'right'} by about {abs(tilt):.2f} "
+                f"bands on average, so the pickup is to be tilted {'right' if tilt > 0 else 'left'} when "
+                f"viewed from the front, by about {abs(tilt):.2f} deg.")
+    if abs(axis) >= 0.1:
+        txt += (f" The remaining mirror-symmetrical part ({abs(axis):.2f}) is the axis-cross "
+                f"deviation: alpha_A - 90 = {2 * axis:+.2f} deg.")
+    return txt
 
 
 def calc_table(comp):
@@ -206,7 +232,7 @@ def calc_table(comp):
         ("4", "eps_Al = 90 - eps_r,opt   (left transducer, component angle)", f(d["eps_Al"])),
         ("5", "alpha_A = 180 - (eps_Al + eps_Ar)   cartridge axis-cross angle", f(d["alpha_A"])),
         ("6", "alpha_A - 90   (deviation from the nominal axis cross)", f"{d['alpha_dev']:+.2f} deg"),
-        ("7", "alpha_P = 180 - alpha_A   record axis-cross angle that would null this cartridge",
+        ("7", "alpha_P = 180 - alpha_A   matching record angle (mirror of alpha_A, not measured): the axis cross a hypothetical record would need to null this cartridge",
          f(d["alpha_P"])),
         ("8", "delta_A = (eps_Al - eps_Ar) / 2   tilt of the axis cross", f"{d['tilt']:+.2f} deg"),
     ]

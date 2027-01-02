@@ -14,6 +14,7 @@ import streamlit as st
 
 import azimuth_core as core
 import component_angles as ca
+import guide
 from azimuth_core import Params
 
 st.set_page_config(page_title="MEROLEMEZ Azimuth Analyzer", page_icon="🎚️", layout="wide")
@@ -65,7 +66,8 @@ def run(raw: bytes, p: Params):
 up = st.file_uploader("Stereo WAV file", type=["wav"])
 if up is None:
     st.info("Upload a WAV to begin. Parameters in the sidebar match the constants "
-            "at the top of the original script.")
+            "at the top of the original script. The user guide is below.")
+    guide.render()
     st.stop()
 
 try:
@@ -95,7 +97,7 @@ with st.expander("Burst detection envelope", expanded=(n_det != core.N_BANDS)):
 if not results:
     st.stop()
 
-tab1, tab2 = st.tabs(["Azimuth / crosstalk", "Component angles & axis cross"])
+tab1, tab2, tab3 = st.tabs(["Azimuth / crosstalk", "Component angles & axis cross", "User guide"])
 
 with tab1:
     sym = core.symmetry_check(results)
@@ -151,19 +153,27 @@ with tab2:
             st.warning(w)
         d = comp["derived"]
 
-        m1, m2, m3, m4, m5 = st.columns(5)
+        m1, m2, m3, m4, m5 = st.columns([1.1, 1.8, 0.9, 1.1, 1.1])
         m1.metric("Axis-cross angle α_A", f"{d['alpha_A']:.2f}°", f"{d['alpha_dev']:+.2f}° from 90",
                   delta_color="off")
-        m2.metric("Record angle α_P", f"{d['alpha_P']:.2f}°")
+        m2.metric("Matching record angle α_P", f"{d['alpha_P']:.2f}°",
+                  help="Mirror of α_A (α_P = 180° − α_A), not measured: the axis-cross angle a "
+                       "hypothetical record would need to give this cartridge perfect separation.")
         m3.metric("Tilt δ_A", f"{d['tilt']:+.2f}°")
         m4.metric("ε_Ar (right transducer)", f"{d['eps_Ar']:.2f}°")
         m5.metric("ε_Al (left transducer)", f"{d['eps_Al']:.2f}°")
+        st.caption("**Note – what α_P is:** it is not the angle of your record. It is the axis-cross angle "
+                   "a hypothetical record would need to give this cartridge perfect separation, as in the "
+                   "article (Fig. 6). It is the mirror of α_A (α_P = 180° − α_A) and is not measured.")
+        st.markdown("> " + ca.LEAFLET_QUOTE + "\n>\n> — *MEROLEMEZ leaflet, “Application information "
+                    "for crosstalk measurement”*")
         st.info(comp["tilt_hint"])
 
         st.subheader("Results summary")
         summ = pd.DataFrame(ca.summary_table(comp),
                             columns=["Quantity", "Refined", "Whole-step reading"])
-        st.dataframe(summ, hide_index=True, width="stretch")
+        st.dataframe(summ, hide_index=True, width="stretch",
+                     column_config={"Quantity": st.column_config.TextColumn(width="large")})
 
         fig5 = ca.make_bar_figure(comp, title_name=up.name, description=description)
         st.pyplot(fig5)
@@ -204,5 +214,8 @@ with tab2:
             "(equal distance from the first and last bands).  \n"
             "• Electrical or mechanical crosstalk outside the cartridge limits null depth and can bias "
             "the result slightly.")
+
+with tab3:
+    guide.render()
 
 gc.collect()
