@@ -13,6 +13,7 @@ import pandas as pd
 import streamlit as st
 
 import azimuth_core as core
+import component_angles as ca
 from azimuth_core import Params
 
 st.set_page_config(page_title="MEROLEMEZ Azimuth Analyzer", page_icon="🎚️", layout="wide")
@@ -94,38 +95,114 @@ with st.expander("Burst detection envelope", expanded=(n_det != core.N_BANDS)):
 if not results:
     st.stop()
 
-sym = core.symmetry_check(results)
+tab1, tab2 = st.tabs(["Azimuth / crosstalk", "Component angles & axis cross"])
 
-# Headline numbers
-if sym is not None:
-    st.subheader("Bands 6 / 17 symmetry check")
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Part 1 (L→R) minimum", f"{sym['az_min_1']:.2f}°", f"{sym['offset1']:+.2f}° from 90")
-    m2.metric("Part 2 (R→L) minimum", f"{sym['az_min_2']:.2f}°", f"{sym['offset2']:+.2f}° from 90")
-    m3.metric("Mean offset", f"{round(sym['mean_offset'], 2) + 0.0:+.2f}°")
-    m4.metric("Sweep spread", f"{sym['spread']:.2f}°")
-    (st.warning if sym["spread"] > 1.0 else st.success)(sym["verdict"])
-else:
-    st.info("Bands 6 and 17 were not both found, so the symmetry check was skipped.")
+with tab1:
+    sym = core.symmetry_check(results)
 
-# Figure
-fig = core.make_figure(results, sym, title_name=up.name, description=description)
-st.pyplot(fig)
-buf = io.BytesIO()
-fig.savefig(buf, format="png", dpi=150, facecolor=fig.get_facecolor())
-plt.close(fig)
-st.download_button("Download figure (PNG)", buf.getvalue(),
-                   file_name="merolemez_azimuth_crosstalk_result.png", mime="image/png")
+    # Headline numbers
+    if sym is not None:
+        st.subheader("Bands 6 / 17 symmetry check")
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Part 1 (L→R) minimum", f"{sym['az_min_1']:.2f}°", f"{sym['offset1']:+.2f}° from 90")
+        m2.metric("Part 2 (R→L) minimum", f"{sym['az_min_2']:.2f}°", f"{sym['offset2']:+.2f}° from 90")
+        m3.metric("Mean offset", f"{round(sym['mean_offset'], 2) + 0.0:+.2f}°")
+        m4.metric("Sweep spread", f"{sym['spread']:.2f}°")
+        (st.warning if sym["spread"] > 1.0 else st.success)(sym["verdict"])
+    else:
+        st.info("Bands 6 and 17 were not both found, so the symmetry check was skipped.")
 
-# Table
-st.subheader("Per-band results")
-df = pd.DataFrame(results).rename(columns={
-    "band": "Band", "direction": "Dir (deg)", "azimuth": "Azim (deg)",
-    "crosstalk_db": "Xtalk (dB)", "phase_diff_deg": "Phase (deg)",
-    "t_start": "Window start (s)", "t_end": "Window end (s)"})
-df.insert(3, "Path", df.pop("main") + "→" + df.pop("leak"))
-st.dataframe(df.round(2), hide_index=True, width="stretch")
-st.download_button("Download table (CSV)", df.round(4).to_csv(index=False),
-                   file_name="merolemez_azimuth_results.csv", mime="text/csv")
+    # Figure
+    fig = core.make_figure(results, sym, title_name=up.name, description=description)
+    st.pyplot(fig)
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=150, facecolor=fig.get_facecolor())
+    plt.close(fig)
+    st.download_button("Download figure (PNG)", buf.getvalue(),
+                       file_name="merolemez_azimuth_crosstalk_result.png", mime="image/png")
+
+    # Table
+    st.subheader("Per-band results")
+    df = pd.DataFrame(results).rename(columns={
+        "band": "Band", "direction": "Dir (deg)", "azimuth": "Azim (deg)",
+        "crosstalk_db": "Xtalk (dB)", "phase_diff_deg": "Phase (deg)",
+        "t_start": "Window start (s)", "t_end": "Window end (s)"})
+    df.insert(3, "Path", df.pop("main") + "→" + df.pop("leak"))
+    st.dataframe(df.round(2), hide_index=True, width="stretch")
+    st.download_button("Download table (CSV)", df.round(4).to_csv(index=False),
+                       file_name="merolemez_azimuth_results.csv", mime="text/csv")
+
+
+# ----------------------------------------------------------------------
+# Tab 2: component angles / axis cross (Hohmuth method applied to MEROLEMEZ Table 2)
+# ----------------------------------------------------------------------
+with tab2:
+    st.caption("Uses the MEROLEMEZ Table 2 directions of modulation: Part 1 (bands 1–11, left channel) "
+               "50°→40°, Part 2 (bands 12–22, right channel) 40°→50°. The direction of modulation is the "
+               "record's component angle ε (45° = nominal). Calculation method after G. Hohmuth, "
+               "*radio fernsehen elektronik* 1985.")
+    refine = st.toggle("Refine the null between steps (sub-degree)", value=True,
+                       help="Off = read the lowest band only, as the article does by counting steps.")
+    comp = ca.analyze_components(results, refine=refine)
+    if comp is None:
+        st.info("Tab 2 needs all 22 bands (Part 1 = bands 1–11, Part 2 = bands 12–22).")
+    else:
+        for w in comp["warnings"]:
+            st.warning(w)
+        d = comp["derived"]
+
+        m1, m2, m3, m4, m5 = st.columns(5)
+        m1.metric("Axis-cross angle α_A", f"{d['alpha_A']:.2f}°", f"{d['alpha_dev']:+.2f}° from 90",
+                  delta_color="off")
+        m2.metric("Record angle α_P", f"{d['alpha_P']:.2f}°")
+        m3.metric("Tilt δ_A", f"{d['tilt']:+.2f}°")
+        m4.metric("ε_Ar (right transducer)", f"{d['eps_Ar']:.2f}°")
+        m5.metric("ε_Al (left transducer)", f"{d['eps_Al']:.2f}°")
+        st.info(comp["tilt_hint"])
+
+        st.subheader("Results summary")
+        summ = pd.DataFrame(ca.summary_table(comp),
+                            columns=["Quantity", "Refined", "Whole-step reading"])
+        st.dataframe(summ, hide_index=True, width="stretch")
+
+        fig5 = ca.make_bar_figure(comp, title_name=up.name, description=description)
+        st.pyplot(fig5)
+        buf5 = io.BytesIO()
+        fig5.savefig(buf5, format="png", dpi=150, facecolor=fig5.get_facecolor())
+        plt.close(fig5)
+        st.download_button("Download crosstalk chart (PNG)", buf5.getvalue(),
+                           file_name="merolemez_component_angles_chart.png", mime="image/png")
+
+        st.subheader("Calculation")
+        calc = pd.DataFrame(ca.calc_table(comp), columns=["Step", "Quantity", "Value"])
+        st.dataframe(calc, hide_index=True, width="stretch")
+
+        fig6 = ca.make_vector_figure(comp)
+        st.pyplot(fig6)
+        buf6 = io.BytesIO()
+        fig6.savefig(buf6, format="png", dpi=150, facecolor=fig6.get_facecolor())
+        plt.close(fig6)
+        st.download_button("Download vector diagram (PNG)", buf6.getvalue(),
+                           file_name="merolemez_axis_cross_diagram.png", mime="image/png")
+
+        st.subheader("Per-band data")
+        rows = []
+        for tag, p, sym_name in (("a_r", comp["part1"], "ε_l"), ("a_l", comp["part2"], "ε_r")):
+            for b, e, dl, db_ in zip(p["band"], p["eps"], p["delta"], p["db"]):
+                rows.append({"Band": b, "Channel": tag, "ε (deg)": e, "Tilt step δ (deg)": dl,
+                             "Crosstalk (dB)": db_, "Attenuation a (dB)": -db_})
+        st.dataframe(pd.DataFrame(rows).round(2), hide_index=True, width="stretch")
+
+        st.markdown(
+            "**Notes**  \n"
+            "• α_A is measured at your playback conditions. The article shows it shifting by several "
+            "degrees with tracking force (vertical tracking angle), so compare like with like.  \n"
+            "• α_P = 180° − α_A is the record axis-cross angle that would give this cartridge "
+            "perfect separation (article, Fig. 6). MEROLEMEZ itself is nominally 90°.  \n"
+            "• Tilt and axis cross are separate: a tilt moves both minima the **same** way along the "
+            "band order of the level chart; an axis-cross error moves them **symmetrically** "
+            "(equal distance from the first and last bands).  \n"
+            "• Electrical or mechanical crosstalk outside the cartridge limits null depth and can bias "
+            "the result slightly.")
 
 gc.collect()
